@@ -24,6 +24,7 @@ load("//defs:toolchain_providers.bzl",
      "GoToolchainInfo",
      "RustToolchainInfo")
 load("//defs:patch_registry.bzl", "apply_registry_overrides", "lookup_patches")
+load("//defs:advanced_deps.bzl", "expand_url_mirrors")
 
 # Bootstrap toolchain target path (for use in package definitions)
 # All packages will use this by default to ensure they link against BuckOS glibc
@@ -329,7 +330,7 @@ def _http_file_with_proxy_impl(ctx: AnalysisContext) -> list[Provider]:
     script_content = """#!/bin/bash
 set -e
 OUT_FILE="$1"
-URL="$2"
+URLS="$2"
 EXPECTED_SHA256="$3"
 PROXY_ARGS="$4"
 VENDOR_PATH="$5"
@@ -377,8 +378,30 @@ if [ "$REQUIRE_VENDORED" = "true" ]; then
     exit 1
 fi
 
-# Download with curl
-curl -fsSL --retry 3 --retry-delay 2 $PROXY_ARGS -o "$OUT_FILE" "$URL"
+# Try each mirror URL in order
+IFS='|' read -ra URL_LIST <<< "$URLS"
+DOWNLOAD_SUCCESS=false
+LAST_ERROR=""
+
+for URL in "${URL_LIST[@]}"; do
+    echo "Trying: $URL"
+    if curl -fsSL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 300 $PROXY_ARGS -o "$OUT_FILE" "$URL"; then
+        DOWNLOAD_SUCCESS=true
+        echo "Downloaded from: $URL"
+        break
+    else
+        LAST_ERROR="curl failed for $URL (exit code: $?)"
+        echo "Mirror failed: $URL"
+        rm -f "$OUT_FILE"
+    fi
+done
+
+if [ "$DOWNLOAD_SUCCESS" = false ]; then
+    echo "ERROR: All mirror URLs failed!" >&2
+    echo "  Last error: $LAST_ERROR" >&2
+    echo "  Tried ${#URL_LIST[@]} URLs" >&2
+    exit 1
+fi
 
 # Verify SHA256 if provided
 if [ -n "$EXPECTED_SHA256" ]; then
@@ -396,11 +419,13 @@ fi
 
     script = ctx.actions.write("download.sh", script_content, is_executable = True)
 
+    all_urls = "|".join(ctx.attrs.urls)
+
     cmd = cmd_args([
         "bash",
         script,
         out_file.as_output(),
-        ctx.attrs.urls[0],  # Use first URL
+        all_urls,
         ctx.attrs.sha256,
         proxy_args,
         vendor_path,
@@ -658,22 +683,28 @@ def download_source(
     if version:
         src_uri = src_uri.replace("${VERSION}", version)
 
+    # Save primary URL for filename extraction and signature
+    primary_url = src_uri
+
+    # Expand to mirror URLs
+    mirror_urls = expand_url_mirrors(src_uri)
+
     # Extract filename from URL to preserve extension
     # Handle URLs with query params like gitweb (?p=...) or GitHub (/archive/...)
-    url_path = src_uri.split("?")[0]  # Remove query string
+    url_path = primary_url.split("?")[0]  # Remove query string
     archive_filename = url_path.split("/")[-1]
 
     # If filename is empty or doesn't look like an archive, derive from name
     if not archive_filename or "." not in archive_filename:
         # Try to detect extension from URL params (e.g., sf=tgz)
         ext = ".tar.gz"  # Default
-        if "sf=tgz" in src_uri or ".tgz" in src_uri:
+        if "sf=tgz" in primary_url or ".tgz" in primary_url:
             ext = ".tar.gz"
-        elif "sf=tbz2" in src_uri or ".tar.bz2" in src_uri:
+        elif "sf=tbz2" in primary_url or ".tar.bz2" in primary_url:
             ext = ".tar.bz2"
-        elif "sf=txz" in src_uri or ".tar.xz" in src_uri:
+        elif "sf=txz" in primary_url or ".tar.xz" in primary_url:
             ext = ".tar.xz"
-        elif ".zip" in src_uri:
+        elif ".zip" in primary_url:
             ext = ".zip"
         archive_filename = name + ext
 
@@ -681,7 +712,7 @@ def download_source(
     archive_target = name + "-archive"
     _http_file_with_proxy(
         name = archive_target,
-        urls = [src_uri],
+        urls = mirror_urls,
         sha256 = sha256,
         out = archive_filename,
         proxy = _get_download_proxy(),
@@ -696,7 +727,7 @@ def download_source(
         sig_target = name + "-sig"
         _download_signature(
             name = sig_target,
-            src_uri = src_uri,
+            src_uri = primary_url,
             sha256 = signature_sha256,
             out = archive_filename + ".sig",
             proxy = _get_download_proxy(),
