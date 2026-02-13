@@ -1,0 +1,23 @@
+load("//defs:package_defs.bzl", "autotools_package")
+
+autotools_package(
+    name = "libmnl",
+    version = "1.0.5",
+    src_uri = "https://www.netfilter.org/projects/libmnl/files/libmnl-1.0.5.tar.bz2",
+    sha256 = "274b9b919ef3152bfb3da3a13c950dd60d6e2bcd54230ffeca298d03b40d0525",
+    description = "Minimalistic Netlink communication library",
+    homepage = "https://netfilter.org/projects/libmnl/",
+    license = "LGPL-2.1",
+    iuse = [
+        "static-libs",
+    ],
+    use_defaults = [],
+    use_configure = {
+        "-static-libs": "--disable-static",
+        "static-libs": "--enable-static",
+    },
+    configure_args = [
+        "--prefix=/usr",
+    ],
+    visibility = ["PUBLIC"],
+)

@@ -79,8 +79,6 @@ filegroup(
     name = "firewall-packages",
     srcs = [
         "//packages/linux/network/firewall/nftables:nftables",
-        "//packages/linux/network/firewall/nftables:nftables",
-        "//packages/linux/network/firewall/nftables:nftables",
         "//packages/linux/system/security/fail2ban:fail2ban",
     ],
     default_target_platform = "//platforms:linux-target",
