@@ -36,7 +36,7 @@ autotools_package(
         "--disable-virt",
     ],
     deps = [
-        "core//elfutils:elfutils",
+        "//packages/linux/system/libs/elfutils:elfutils",
     ],
     visibility = ["PUBLIC"],
 )
