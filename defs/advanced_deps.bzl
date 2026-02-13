@@ -137,8 +137,11 @@ MIRRORS = {
     ],
     "gnu": [
         "https://ftp.gnu.org/gnu/",
+        "https://ftpmirror.gnu.org/gnu/",
         "https://mirrors.kernel.org/gnu/",
         "https://mirror.us-midwest-1.nexcess.net/gnu/",
+        "https://ftp.wayne.edu/gnu/",
+        "https://mirror.csclub.uwaterloo.ca/gnu/",
     ],
     "sourceforge": [
         "https://downloads.sourceforge.net/sourceforge/",
@@ -159,6 +162,12 @@ MIRRORS = {
     "kernel": [
         "https://cdn.kernel.org/pub/",
         "https://mirrors.kernel.org/pub/",
+        "https://mirrors.edge.kernel.org/pub/",
+        "https://mirrors.mit.edu/kernel/",
+    ],
+    "sourceware": [
+        "https://sourceware.org/pub/",
+        "https://mirrors.kernel.org/sourceware/",
     ],
     "github": [
         "https://github.com/",
@@ -167,6 +176,47 @@ MIRRORS = {
         "https://gitlab.com/",
     ],
 }
+
+# Mapping from well-known URL prefixes to mirror groups.
+# Each entry maps a prefix to (group_name, strip_prefix) so we can
+# replace the prefix with every mirror base in the group.
+MIRROR_URL_PREFIXES = {
+    "https://mirrors.kernel.org/gnu/": ("gnu", "https://mirrors.kernel.org/gnu/"),
+    "https://ftp.gnu.org/gnu/": ("gnu", "https://ftp.gnu.org/gnu/"),
+    "https://cdn.kernel.org/pub/": ("kernel", "https://cdn.kernel.org/pub/"),
+    "https://mirrors.kernel.org/pub/": ("kernel", "https://mirrors.kernel.org/pub/"),
+    "https://mirrors.edge.kernel.org/pub/": ("kernel", "https://mirrors.edge.kernel.org/pub/"),
+    "https://mirrors.kernel.org/sourceware/": ("sourceware", "https://mirrors.kernel.org/sourceware/"),
+}
+
+def expand_url_mirrors(url):
+    """Expand a URL into a list of mirror URLs.
+
+    If the URL starts with a known mirror prefix, it is expanded into
+    URLs for every mirror in the corresponding group. The original URL
+    is always included (and appears first if it is part of the group).
+    URLs that don't match any prefix pass through as a single-element list.
+
+    Args:
+        url: Download URL string
+
+    Returns:
+        List of mirror URL strings
+    """
+    for prefix, (group, strip_prefix) in MIRROR_URL_PREFIXES.items():
+        if url.startswith(prefix):
+            path = url[len(strip_prefix):]
+            urls = []
+            seen = {}
+            for base in MIRRORS[group]:
+                candidate = base + path
+                if candidate not in seen:
+                    seen[candidate] = True
+                    urls.append(candidate)
+            if url not in seen:
+                urls.insert(0, url)
+            return urls
+    return [url]
 
 def src_uri_rename(uri, filename):
     """
@@ -421,7 +471,7 @@ def check_required_use(constraints, enabled_flags):
 
         if ctype == "exactly_one":
             flags = constraint["flags"]
-            enabled_count = sum(1 for f in flags if f in enabled_flags)
+            enabled_count = len([f for f in flags if f in enabled_flags])
             if enabled_count != 1:
                 result["valid"] = False
                 result["errors"].append(
@@ -430,7 +480,7 @@ def check_required_use(constraints, enabled_flags):
 
         elif ctype == "at_most_one":
             flags = constraint["flags"]
-            enabled_count = sum(1 for f in flags if f in enabled_flags)
+            enabled_count = len([f for f in flags if f in enabled_flags])
             if enabled_count > 1:
                 result["valid"] = False
                 enabled = [f for f in flags if f in enabled_flags]
@@ -440,7 +490,7 @@ def check_required_use(constraints, enabled_flags):
 
         elif ctype == "any_of":
             flags = constraint["flags"]
-            enabled_count = sum(1 for f in flags if f in enabled_flags)
+            enabled_count = len([f for f in flags if f in enabled_flags])
             if enabled_count == 0:
                 result["valid"] = False
                 result["errors"].append(
@@ -615,8 +665,8 @@ def generate_package_env_script(package, env_def):
 CFLAGS=$(echo "$CFLAGS" | tr ' ' '\\n' | grep -v -E '{}' | tr '\\n' ' ')
 CXXFLAGS=$(echo "$CXXFLAGS" | tr ' ' '\\n' | grep -v -E '{}' | tr '\\n' ' ')
 '''.format(
-            "|".join(p.replace("*", ".*") for p in env_def["filter_flags"]),
-            "|".join(p.replace("*", ".*") for p in env_def["filter_flags"])
+            "|".join([p.replace("*", ".*") for p in env_def["filter_flags"]]),
+            "|".join([p.replace("*", ".*") for p in env_def["filter_flags"]])
         )
 
     # Apply environment overrides
